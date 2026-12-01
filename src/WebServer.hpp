@@ -19,23 +19,23 @@ class LoggingMiddleware : public AsyncMiddleware
 public:
 	void run(AsyncWebServerRequest *request, ArMiddlewareNext next) override
 	{
-		// 获取基本信息
+		// Collect basic request metadata
 		String method = request->methodToString();
 		String url = request->url();
 		String clientIP = request->client()->remoteIP().toString();
 		uint8_t version = request->version();
 		unsigned long start = millis();
-		// Log tig time
+		// Log request timestamp
 		unsigned long ms = millis();
 		unsigned long sec = ms / 1000;
 		unsigned long min = sec / 60;
 		unsigned long hour = min / 60;
 		Serial0_Printf("[%02lu:%02lu:%02lu.%03lu]  [REQ] %s %s from %s HTTP/1.%d\n", hour % 24, min % 60, sec % 60, ms % 1000, method.c_str(), url.c_str(), clientIP.c_str(), version);
 
-		// 执行下一个中间件或最终 handler
+		// Invoke next middleware or final route handler
 		next();
 
-		// handler 之后，打印响应耗时和状态码
+		// Log response status code and elapsed duration after handler returns
 		unsigned long duration = millis() - start;
 		ms = millis();
 		sec = ms / 1000;
@@ -189,8 +189,7 @@ void handleWsEvent(AsyncWebSocket *server, AsyncWebSocketClient *client, AwsEven
 	if (type == WS_EVT_DATA)
 	{
 		AwsFrameInfo *info = (AwsFrameInfo *)arg;
-		// 分片帧直接拒绝；原来的写法会拿分片去 deserializeJson，
-		// 既读越界，又没有真正拦住分片
+		// Reject fragmented frames directly; parsing partial frames can read out of bounds
 		if (!(info->final && info->index == 0 && info->len == len && info->opcode == WS_TEXT))
 		{
 			client->text("Fragmented WS frame not supported");
@@ -225,9 +224,19 @@ void handleWsJson(AsyncWebSocketClient *client, uint8_t *data, size_t len)
 }
 
 // HTTP_GET
-void handleGetStatus(AsyncWebServerRequest *request) // GET http://localhost:3000/api/get_status
+void handleGetStatus(AsyncWebServerRequest *request) // GET /api/get_status
 {
-	request->send(500, "application/json", "API not Implement!!!");
+	JsonDocument respJson;
+	respJson["current_ra_steps"] = Get_Stepper_RA_Position();
+	respJson["current_dec_steps"] = Get_Stepper_DEC_Position();
+	respJson["stepmotor_status"]["RA"] = Get_Stepper_RA_StateStr();
+	respJson["stepmotor_status"]["DEC"] = Get_Stepper_DEC_StateStr();
+	respJson["tracking"] = (Get_Stepper_RA_State() == STEPPER_TRACKING);
+	respJson["ota_in_progress"] = ota_in_progress;
+
+	String response;
+	serializeJson(respJson, response);
+	request->send(200, "application/json", response);
 }
 void handleGetAPConfig(AsyncWebServerRequest *request) // GET http://localhost:3000/get_config
 {
@@ -341,11 +350,42 @@ void handleGetSystemStatus(AsyncWebServerRequest *request) // GET http://localho
 	serializeJson(respJson, response);
 	request->send(200, "application/json", response);
 }
-void handleStartTracking(AsyncWebServerRequest *request) // GET http://localhost:3000/api/start_tracking
+void handleStartTracking(AsyncWebServerRequest *request) // GET /api/start_tracking[?delay_us=50000]
 {
-	request->send(500, "application/json", "API not Implement!!!");
+	if (ota_in_progress)
+	{
+		request->send(409, "text/plain", "OTA in progress");
+		return;
+	}
+
+	uint32_t delay_us = Stepper_RA_TrackingHalfPeriodUs;
+	if (request->hasParam("delay_us"))
+	{
+		uint32_t parsed = (uint32_t)request->getParam("delay_us")->value().toInt();
+		if (parsed > 0)
+		{
+			delay_us = parsed;
+		}
+	}
+
+	JsonDocument respJson;
+	String response;
+	if (!Stepper_RA_StartTracking(delay_us))
+	{
+		respJson["status"] = "busy";
+		respJson["RA"] = Get_Stepper_RA_StateStr();
+		serializeJson(respJson, response);
+		request->send(409, "application/json", response);
+		return;
+	}
+
+	respJson["status"] = "tracking";
+	respJson["RA"] = "tracking";
+	respJson["delay_us"] = delay_us;
+	serializeJson(respJson, response);
+	request->send(200, "application/json", response);
 }
-void handleStopMoving(AsyncWebServerRequest *request) // GET http://localhost:3000/api/stop_moving
+void handleStopMoving(AsyncWebServerRequest *request) // GET /api/stop_moving
 {
 	Stepper_RA_Stop();
 	Stepper_DEC_Stop();
@@ -355,9 +395,19 @@ void handleStopMoving(AsyncWebServerRequest *request) // GET http://localhost:30
 	serializeJson(respJson, response);
 	request->send(200, "application/json", response);
 }
-void handleGetMotorStatus(AsyncWebServerRequest *request) // GET http://localhost:3000/api/get_motot_status
+void handleGetMotorStatus(AsyncWebServerRequest *request) // GET /api/get_motor_status
 {
-	request->send(500, "application/json", "API not Implement!!!");
+	JsonDocument respJson;
+	respJson["RA"]["position"] = Get_Stepper_RA_Position();
+	respJson["RA"]["status"] = Get_Stepper_RA_StateStr();
+	respJson["RA"]["running"] = Is_Stepper_RA_running();
+	respJson["DEC"]["position"] = Get_Stepper_DEC_Position();
+	respJson["DEC"]["status"] = Get_Stepper_DEC_StateStr();
+	respJson["DEC"]["running"] = Is_Stepper_DEC_running();
+
+	String response;
+	serializeJson(respJson, response);
+	request->send(200, "application/json", response);
 }
 
 void handleGetEfuseMac(AsyncWebServerRequest *request) // GET http://localhost:3000/api/get_EfuseMac
@@ -397,13 +447,13 @@ void handleSetAPConfig(AsyncWebServerRequest *request, uint8_t *data, size_t len
 	}
 	else
 	{
-		String ap_ssid = reqJson["ssid"];
-		String ap_pwd = reqJson["pwd"];
+		String ap_ssid = reqJson["ssid"] | "";
+		String ap_pwd = reqJson["pwd"] | "";
 		JsonDocument respJson;
 		String response;
-		if (ap_ssid.equals("")) // system error, ssid should not be empty
+		if (ap_ssid.isEmpty() || ap_ssid.length() > 32)
 		{
-			request->send(400, "text/plain", "ap_ssid should not be empty!");
+			request->send(400, "text/plain", "ap_ssid must be 1~32 chars!");
 		}
 		else if (!ap_pwd.isEmpty() && (ap_pwd.length() < 8 || ap_pwd.length() > 63))
 		{
@@ -412,12 +462,17 @@ void handleSetAPConfig(AsyncWebServerRequest *request, uint8_t *data, size_t len
 		else
 		{
 			//! Warning: never setting ssid as empty string
-			bool ok = WriteJsonToFile(fs_path_config, reqJson);
+			if (!WriteJsonToFile(fs_path_config, reqJson))
+			{
+				request->send(500, "text/plain", "Failed to save AP config");
+				return;
+			}
 			// make resp json object
 			respJson["status"] = "OK";
 			serializeJson(respJson, response);
 			request->send(200, "application/json", response);
-			WiFi_AP_Reboot(ap_ssid, ap_pwd);
+			// Defer AP reboot so the HTTP 200 response can finish transmitting first
+			WiFi_AP_ScheduleReboot(ap_ssid, ap_pwd);
 		}
 	}
 }
@@ -427,7 +482,7 @@ void handleSetRatioConfig(AsyncWebServerRequest *request, uint8_t *data, size_t 
 }
 void handlePluseToTarget(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) // POST http://localhost:3000/api/pluse_to_target
 {
-	// OTA 期间禁止启动运动：固件写入与电机同时进行没有意义，还会抢 flash
+	// Block motor motion during OTA: writing flash while driving motors is unsafe and pointless
 	if (ota_in_progress)
 	{
 		request->send(409, "application/json", "OTA in progress");
@@ -447,12 +502,25 @@ void handlePluseToTarget(AsyncWebServerRequest *request, uint8_t *data, size_t l
 	uint32_t dec_step = reqJson["DEC"]["steps"]; // 1145
 	uint32_t dec_dir = reqJson["DEC"]["dir"];	 // 1
 	bool tracking = reqJson["tracking"];		 // true
-	// dir 只有 0(工作方向) / 1(初始化方向) 两个合法值。
-	// 越界值直接 static_cast 进枚举是未定义行为，必须挡在构造命令之前。
-	// 「停止」走 /api/stop_moving，不通过 dir 表达。
+	// Optional sidereal tracking half-step period in us; falls back to config default when omitted or 0
+	uint32_t tracking_delay_us = reqJson["tracking_delay_us"] | Stepper_RA_TrackingHalfPeriodUs;
+	if (tracking_delay_us == 0)
+	{
+		tracking_delay_us = Stepper_RA_TrackingHalfPeriodUs;
+	}
+	// Only 0 (DIR_WORK) and 1 (DIR_INIT) are valid direction values.
+	// Reject out-of-range values before casting to enum; stop is handled via /api/stop_moving.
 	if (ra_dir > 1 || dec_dir > 1)
 	{
 		request->send(400, "text/plain", "dir must be 0 (work) or 1 (init)");
+		return;
+	}
+
+	const bool ra_requested = (ra_step > 0 || tracking);
+	const bool dec_requested = (dec_step > 0);
+	if (!ra_requested && !dec_requested)
+	{
+		request->send(400, "text/plain", "No motion requested");
 		return;
 	}
 
@@ -460,27 +528,71 @@ void handlePluseToTarget(AsyncWebServerRequest *request, uint8_t *data, size_t l
 		.action = ACTION_POSITION,
 		.dir = static_cast<StepperDirection>(ra_dir),
 		.pulse_count = ra_step,
-		.delay_us = Stepper_RA_StepHalfPeriodUs,
+		.delay_us = tracking_delay_us,
 		.tracking = tracking};
 	MoveCommand cmd_DEC = {
 		.action = ACTION_POSITION,
 		.dir = static_cast<StepperDirection>(dec_dir),
 		.pulse_count = dec_step,
 		.delay_us = Stepper_DEC_StepHalfPeriodUs,
-		.tracking = false}; // In Fact DEC Should not use Tracking MODE
-	// 两轴相互独立：各发各的、各自报告，不用 && / || 让一根轴的结果牵连另一根
-	const bool ra_ok = Stepper_RA_SendCommand(cmd_RA);
-	const bool dec_ok = Stepper_DEC_SendCommand(cmd_DEC);
+		.tracking = false}; // DEC never uses sidereal tracking mode
+
+	// Dispatch only axes that actually have motion requested; keep both axes independent
+	const bool ra_ok = ra_requested ? Stepper_RA_SendCommand(cmd_RA) : false;
+	const bool dec_ok = dec_requested ? Stepper_DEC_SendCommand(cmd_DEC) : false;
 
 	JsonDocument respJson;
 	String response;
 	respJson["status"] = (ra_ok || dec_ok) ? "moving" : "busy";
-	respJson["RA"] = ra_ok ? "moving" : "busy";
-	respJson["DEC"] = dec_ok ? "moving" : "busy";
+	respJson["RA"] = ra_requested ? (ra_ok ? "moving" : "busy") : Get_Stepper_RA_StateStr();
+	respJson["DEC"] = dec_requested ? (dec_ok ? "moving" : "busy") : Get_Stepper_DEC_StateStr();
 	serializeJson(respJson, response);
 	request->send((ra_ok || dec_ok) ? 200 : 409, "application/json", response);
 }
-void handleSetCurrentMotorPostion(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) // POST http://localhost:3000/api/set_current_motor_position
+void handleSetCurrentMotorPostion(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) // POST /api/set_current_motor_position
 {
-	request->send(500, "application/json", "API not Implement!!!");
+	if (ota_in_progress)
+	{
+		request->send(409, "text/plain", "OTA in progress");
+		return;
+	}
+
+	JsonDocument reqJson;
+	DeserializationError reqJsonerror = deserializeJson(reqJson, data, len);
+	if (reqJsonerror)
+	{
+		request->send(400, "text/plain", "Invalid JSON");
+		return;
+	}
+
+	const bool has_ra = reqJson["RA"].is<int32_t>();
+	const bool has_dec = reqJson["DEC"].is<int32_t>();
+	if (!has_ra && !has_dec)
+	{
+		request->send(400, "text/plain", "At least one integer field (RA or DEC) is required");
+		return;
+	}
+
+	bool ra_ok = true;
+	bool dec_ok = true;
+	if (has_ra)
+	{
+		ra_ok = Set_Stepper_RA_Position(reqJson["RA"].as<int32_t>());
+	}
+	if (has_dec)
+	{
+		dec_ok = Set_Stepper_DEC_Position(reqJson["DEC"].as<int32_t>());
+	}
+
+	const bool all_ok = ra_ok && dec_ok;
+	JsonDocument respJson;
+	respJson["status"] = all_ok ? "OK" : "busy";
+	respJson["RA"]["position"] = Get_Stepper_RA_Position();
+	respJson["RA"]["updated"] = has_ra && ra_ok;
+	respJson["DEC"]["position"] = Get_Stepper_DEC_Position();
+	respJson["DEC"]["updated"] = has_dec && dec_ok;
+
+	String response;
+	serializeJson(respJson, response);
+	request->send(all_ok ? 200 : 409, "application/json", response);
 }

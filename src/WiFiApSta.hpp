@@ -6,10 +6,11 @@
 #include "SpiffsService.hpp"
 void WiFi_AP_Init();
 void WiFi_AP_Reboot(String ap_ssid, String ap_pwd);
+void WiFi_AP_ScheduleReboot(const String &ap_ssid, const String &ap_pwd, uint32_t delayMs = 500);
 void WiFi_STA_Init();
 
-// 凭据合法性：SSID 1~32 字符；密码为空（开放网络）或 8~63 字符。
-// 这是 WPA2 的硬约束：APClass::create() 对 1~7 位密码直接返回 false。
+// Credential validation: SSID 1~32 chars; password empty (open AP) or 8~63 chars.
+// Hard WPA2 requirement: APClass::create() returns false for 1~7 char passwords.
 static bool AP_CredentialsValid(const String &ssid, const String &pwd)
 {
     if (ssid.isEmpty() || ssid.length() > 32)
@@ -23,10 +24,10 @@ static bool AP_CredentialsValid(const String &ssid, const String &pwd)
     return true;
 }
 
-// WiFi 连接状态机：由 WiFi_Poll() 周期驱动，不再阻塞任何任务
+// WiFi connection state machine driven periodically by WiFi_Poll() (non-blocking)
 enum WiFiState
 {
-    WIFI_STATE_AP_ONLY, // 没配 STA，保持纯 AP
+    WIFI_STATE_AP_ONLY, // No STA configured; stay in AP-only mode
     WIFI_STATE_CONNECTING,
     WIFI_STATE_CONNECTED,
     WIFI_STATE_BACKOFF
@@ -39,22 +40,42 @@ static WiFiState wifi_state = WIFI_STATE_AP_ONLY;
 static uint32_t wifi_last_attempt = 0;
 static uint8_t wifi_attempt = 0;
 
+// Deferred AP reboot state so HTTP responses can finish flushing before softAP resets
+static volatile bool ap_reboot_pending = false;
+static uint32_t ap_reboot_at_ms = 0;
+static String ap_reboot_ssid;
+static String ap_reboot_pwd;
+
 void WiFi_Poll();
 
 void WiFi_STA_Init()
 {
     WiFi.mode(WIFI_AP_STA);
-    // 只设模式并决定初始状态，连接过程交给 WiFi_Poll()
+    // Only set mode and initial state; actual connection is handled by WiFi_Poll()
     wifi_state = (sta_ssid[0] == '\0') ? WIFI_STATE_AP_ONLY : WIFI_STATE_BACKOFF;
     wifi_attempt = 0;
-    wifi_last_attempt = 0; // 让第一次 Poll 立刻发起连接
+    wifi_last_attempt = 0; // Trigger first connect attempt on the initial poll
     Serial0_Println("STA (Station) state machine armed");
 }
 
-// 由 web 任务的主循环周期调用
+void WiFi_AP_ScheduleReboot(const String &ap_ssid, const String &ap_pwd, uint32_t delayMs)
+{
+    ap_reboot_ssid = ap_ssid;
+    ap_reboot_pwd = ap_pwd;
+    ap_reboot_at_ms = millis() + delayMs;
+    ap_reboot_pending = true;
+}
+
+// Called periodically from the web server task loop
 void WiFi_Poll()
 {
     const uint32_t now = millis();
+    if (ap_reboot_pending && (int32_t)(now - ap_reboot_at_ms) >= 0)
+    {
+        ap_reboot_pending = false;
+        WiFi_AP_Reboot(ap_reboot_ssid, ap_reboot_pwd);
+    }
+
     switch (wifi_state)
     {
     case WIFI_STATE_AP_ONLY:
@@ -114,7 +135,7 @@ void WiFi_AP_Init()
     IPAddress gateway(192, 168, 4, 1);
     IPAddress subnet(255, 255, 255, 0);
 
-    // 配置优先，读不到 / 不合法就用默认值
+    // Prefer saved config; fall back to defaults if missing or invalid
     String ap_ssid = default_ap_ssid;
     String ap_pwd = default_ap_password;
     JsonDocument configJson;

@@ -1,12 +1,12 @@
 # 系统API说明文档
 
-更新日期：2026.11.18（对应 v3 固件）
+更新日期：2026.12.01（对应 v3.1 固件，适配 `espressif32 9.0.0`）
 
 ## 适用内容
 
 本文档描述 Web UI 与 ESP32 之间的通信接口。Web UI 负责发起请求并显示响应结果，ESP32 负责执行命令并返回状态。所有 API 均采用 JSON 格式。
 
-当前设计由前端完全承担双轴步进脉冲量计算，固件只执行"走多少步"和"一直走"，不做坐标解算。
+当前设计由前端完全承担双轴步进脉冲量计算，固件负责执行相对步数定位、恒星时持续跟踪，并通过 FastAccelStepper 维护当前步数计数与轴状态（`idle` / `slewing` / `tracking`），不做天文坐标解算。
 
 ## 通用约定
 
@@ -18,42 +18,42 @@
 
 ## 前端API 接口一览
 
-| 接口                                | 请求方法 | 描述                                         | 状态 / 备注                              |
-| ----------------------------------- | -------- | -------------------------------------------- | ---------------------------------------- |
-| `/api/get_status`                   | `GET`    | 获取当前设备工作状态                         | **未实现**（500）                        |
-| `/api/get_ap_config`                | `GET`    | 读取 SPIFFS 中的 AP 配置                     | 已完成                                   |
-| `/api/set_ap_config`                | `POST`   | 设置 AP 配置并重启热点                       | 已完成，ssid 非空、密码 8~63 或留空      |
-| `/api/get_ratio_config`             | `GET`    | 获取当前设备减速箱速比                       | **已废弃**（500）                        |
-| `/api/set_ratio_config`             | `POST`   | 设置当前使用RA轴与DEC轴的减速箱减速比        | **已废弃**（500）                        |
-| `/api/get_TiltFusion`               | `GET`    | 获取当前相机的空间姿态                       | 已完成，SDA=21 / SCL=22                  |
-| `/update`                           | `GET`    | 固件和SPIFFS文件的OTA更新                    | 专用页面                                 |
-| `/get_SystemStatus`                 | `GET`    | 获取当前系统状态                             | 已完成，**路径无 `/api` 前缀**           |
-| `/get_EfuseMac`                     | `GET`    | 获取 ESP32 芯片 ID                           | 已完成，**路径无 `/api` 前缀**           |
-| `/get_ChipDiagnostics`              | `GET`    | 获取芯片与时钟信息                           | 已完成，**路径无 `/api` 前缀**           |
-| `/api/start_tracking`               | `GET`    | 定位到目标天体后启动RA轴同步地球自转跟踪天体 | **未实现**（500）                        |
-| `/api/pluse_to_target`              | `POST`   | 前端计算完位移量后发送给后端进行电机驱动     | 已完成，双轴独立下发                     |
-| `/api/stop_moving`                  | `GET`    | 停止全部电机的运动                           | 已完成                                   |
-| `/api/set_current_motor_position`   | `POST`   | 初始化电机步数                               | **未实现**（500）                        |
-| `/api/get_motor_status`             | `GET`    | 获取当前电机位置                             | **未实现**（500）                        |
+| 接口                                | 请求方法 | 描述                                         | 状态 / 备注                                    |
+| ----------------------------------- | -------- | -------------------------------------------- | ---------------------------------------------- |
+| `/api/get_status`                   | `GET`    | 获取当前设备工作状态                         | 已完成（步数、三态状态、跟踪与 OTA 标志）      |
+| `/api/get_ap_config`                | `GET`    | 读取 SPIFFS 中的 AP 配置                     | 已完成                                         |
+| `/api/set_ap_config`                | `POST`   | 设置 AP 配置并延迟重启热点                   | 已完成，ssid 1~32 字符、密码 8~63 或留空       |
+| `/api/get_ratio_config`             | `GET`    | 获取当前设备减速箱速比                       | **已废弃**（500）                              |
+| `/api/set_ratio_config`             | `POST`   | 设置当前使用RA轴与DEC轴的减速箱减速比        | **已废弃**（500）                              |
+| `/api/get_TiltFusion`               | `GET`    | 获取当前相机的空间姿态                       | 已完成，SDA=21 / SCL=22                        |
+| `/update`                           | `GET`    | 固件和SPIFFS文件的OTA更新                    | 专用页面                                       |
+| `/get_SystemStatus`                 | `GET`    | 获取当前系统状态                             | 已完成，**路径无 `/api` 前缀**                 |
+| `/get_EfuseMac`                     | `GET`    | 获取 ESP32 芯片 ID                           | 已完成，**路径无 `/api` 前缀**                 |
+| `/get_ChipDiagnostics`              | `GET`    | 获取芯片与时钟信息                           | 已完成，**路径无 `/api` 前缀**                 |
+| `/api/start_tracking`               | `GET`    | 定位到目标天体后启动RA轴同步地球自转跟踪天体 | 已完成，可选 `?delay_us=` 覆盖默认恒星时速率   |
+| `/api/pluse_to_target`              | `POST`   | 前端计算完位移量后发送给后端进行电机驱动     | 已完成，双轴独立下发，支持 `tracking_delay_us` |
+| `/api/stop_moving`                  | `GET`    | 停止全部电机的运动                           | 已完成                                         |
+| `/api/set_current_motor_position`   | `POST`   | 初始化/标定电机当前步数位置                  | 已完成，仅轴处于 `idle` 时允许修改             |
+| `/api/get_motor_status`             | `GET`    | 获取当前电机步数位置与运行状态               | 已完成                                         |
 
 > ⚠️ `/get_SystemStatus`、`/get_EfuseMac`、`/get_ChipDiagnostics` 三条路径**没有 `/api` 前缀**，与其余接口不一致，调用时注意。
 
 ## 电机命令语义
 
-固件内部只有三种动作，每根轴同一时刻只允许一个动作在执行。
+固件内部只有三种动作，每根轴同一时刻只允许一个动作在执行，并维护三种状态：`idle`（空闲）、`slewing`（寻星定位中）、`tracking`（持续跟踪中）。
 
 | 动作 | 触发方式 | 行为 |
 |---|---|---|
-| 定量定位 | `pluse_to_target`，`tracking=false` | 走 `steps` 步后自停 |
-| 定位 + 持续跟踪 | `pluse_to_target`，`tracking=true` | 先走 `steps` 步，再以固定速度一直走 |
-| 纯持续运行 | `pluse_to_target`，`steps=0` + `tracking=true` | 跳过定位段，直接一直走 |
-| 停止 | `GET /api/stop_moving` | 立即停止 |
+| 定量定位 | `pluse_to_target`，`tracking=false` | 以寻星速率（`Stepper_*_StepHalfPeriodUs`）走 `steps` 步后自停 |
+| 定位 + 持续跟踪 | `pluse_to_target`，`tracking=true` | 先以寻星速率走 `steps` 步，再由 RA 固定沿工作方向（`DIR_WORK`）以跟踪速率一直走 |
+| 独立启动跟踪 | `GET /api/start_tracking[?delay_us=]` 或 `pluse_to_target`（`steps=0, tracking=true`） | 跳过定位段，RA 固定沿工作方向（`DIR_WORK`）持续跟踪 |
+| 停止 | `GET /api/stop_moving` | 立即停止两轴 |
 
 **并发规则**
 
 - 轴正在运动时，再收到定位/持续命令会被**拒绝**（不排队、不覆盖），响应里该轴标记为 `"busy"`；
 - **只有 STOP 能打断**正在执行的动作；
-- 两轴**相互独立**：RA 忙不影响 DEC 下发，反之亦然。
+- 两轴**相互独立**：RA 忙不影响 DEC 下发，反之亦然；若某轴 `steps=0` 且无跟踪需求，则不会向该轴下发空命令。
 
 **停止行为**：先取消队列中未启动的命令，再同步断开脉冲输出，**立即不再产生任何 STEP 脉冲**。停止后电机仍带保持力矩（驱动器 EN 常接地，固件不控制使能）。OTA 升级期间停止接口仍然可用。
 
@@ -62,21 +62,24 @@
 ### `/api/get_status`
 
 - **方法：** `GET`
-- **状态：** **未实现**，固定返回 `500` 与 `API not Implement!!!`
-
-设计中的响应（供参考）：
+- **描述：** 获取当前设备步数位置、双轴状态、跟踪状态及 OTA 状态。
+- **请求参数：** 无
+- **响应：** `200`
 
 ```json
 {
-    "current_ra": 15.55,
-    "current_dec": 78.88,
+    "current_ra_steps": 12000,
+    "current_dec_steps": -4500,
     "stepmotor_status": {
-        "RA": "idle",
-        "DEC": "moving"
+        "RA": "tracking",
+        "DEC": "idle"
     },
-    "tracking": false
+    "tracking": true,
+    "ota_in_progress": false
 }
 ```
+
+`stepmotor_status.RA` / `DEC` 取值：`"idle"`、`"slewing"`、`"tracking"`。
 
 ### `/api/get_ap_config`
 
@@ -104,7 +107,7 @@
 ### `/api/set_ap_config`
 
 - **方法：** `POST`
-- **描述：** 写入 `/Config.json` 并立即重启热点。
+- **描述：** 写入 `/Config.json` 并延迟约 500 ms 后重启热点（确保 HTTP 200 响应先发回客户端）。
 - **请求参数：**
 
 ```json
@@ -116,7 +119,7 @@
 
 | 字段 | 约束 |
 |---|---|
-| `ssid` | 非空，≤ 32 字符 |
+| `ssid` | 非空，1~32 字符 |
 | `pwd` | 留空表示开放网络；非空时须 **8~63 字符**（WPA2 硬约束） |
 
 - **响应：** `200`
@@ -127,9 +130,11 @@
 }
 ```
 
-- **错误：** `400` JSON 非法 / `ssid` 为空 / 密码长度不在 8~63。
+- **错误：**
+  - `400`：JSON 非法 / `ssid` 为空或超过 32 字符 / 密码长度不在 8~63；
+  - `500`：SPIFFS 写入失败（此时不会重启热点）。
 
-设置成功后热点会以新凭据重启，**已连接的客户端会断开**。
+设置成功后热点会在延迟后以新凭据重启，**已连接的客户端会断开**。
 
 ### `/api/set_ratio_config`
 
@@ -244,22 +249,25 @@
         "steps": 1145,
         "dir": 1
     },
-    "tracking": true
+    "tracking": true,
+    "tracking_delay_us": 50000
 }
 ```
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `RA.steps` | uint32 | 是 | RA 轴定位脉冲数；`0` 表示跳过定位段 |
-| `RA.dir` | uint32 | 是 | `0` = 工作方向，`1` = 初始化方向 |
-| `DEC.steps` | uint32 | 是 | DEC 轴定位脉冲数 |
-| `DEC.dir` | uint32 | 是 | 同上 |
-| `tracking` | bool | 否 | 仅对 RA 有效。`true` 表示 RA 定位完成后继续持续运行；DEC 恒为 `false` |
+| `RA.steps` | uint32 | 否 | RA 轴定位脉冲数；`0` 表示跳过定位段 |
+| `RA.dir` | uint32 | 否 | `0` = 工作方向（`DIR_WORK`），`1` = 初始化方向（`DIR_INIT`） |
+| `DEC.steps` | uint32 | 否 | DEC 轴定位脉冲数；`0` 表示跳过 DEC 轴 |
+| `DEC.dir` | uint32 | 否 | 同上 |
+| `tracking` | bool | 否 | 仅对 RA 有效。`true` 表示 RA 定位完成后继续沿 `DIR_WORK` 持续跟踪；DEC 恒为 `false` |
+| `tracking_delay_us` | uint32 | 否 | 可选，RA 跟踪段半步周期（µs）；未传或为 `0` 时使用固件默认值 `Stepper_RA_TrackingHalfPeriodUs` |
 
 **说明**
 
-- `dir` **只接受 0 和 1**，其他值返回 400。停止请用 `/api/stop_moving`，不要靠 `dir`。
-- 持续运行的**速度由固件常量 `Stepper_*_StepHalfPeriodUs` 决定**，当前 API 不提供运行时调速。
+- `dir` **只接受 0 和 1**，其他值返回 `400`。停止请用 `/api/stop_moving`，不要靠 `dir`。
+- 若 `RA.steps == 0 && !tracking && DEC.steps == 0`（没有任何轴需要动作），返回 `400`。
+- 寻星定位段使用 `Stepper_*_StepHalfPeriodUs`；定位完成后的 RA 跟踪段固定沿 `DIR_WORK` 运行，速率由 `tracking_delay_us`（或 `Stepper_RA_TrackingHalfPeriodUs`）决定。
 
 **响应（至少一轴被接受）：** `200`
 
@@ -267,13 +275,13 @@
 {
     "status": "moving",
     "RA": "moving",
-    "DEC": "busy"
+    "DEC": "idle"
 }
 ```
 
-`RA` / `DEC` 字段取值：`"moving"`（已接受）或 `"busy"`（该轴正在运动）。
+`RA` / `DEC` 字段取值：下发了请求的轴返回 `"moving"`（已接受）或 `"busy"`（该轴忙）；未请求动作的轴返回其当前状态（`"idle"` / `"slewing"` / `"tracking"`）。
 
-**响应（两轴都被拒绝）：** `409`
+**响应（所有请求的轴都被拒绝）：** `409`
 
 ```json
 {
@@ -287,15 +295,27 @@
 
 | 码 | 场景 |
 |---|---|
-| `400` | JSON 非法 |
-| `400` | `dir` 不是 0/1 |
-| `409` | 两轴都忙 |
+| `400` | JSON 非法 / `dir` 不是 0 或 1 / 未请求任何轴运动 |
+| `409` | 所有请求的轴都忙 |
 | `409` | OTA 升级进行中（正文为纯文本 `OTA in progress`） |
 
 ### `/api/start_tracking`
 
 - **方法：** `GET`
-- **状态：** **未实现**，固定返回 `500` 与 `API not Implement!!!`
+- **描述：** 独立启动 RA 轴恒星时跟踪（固定沿 `DIR_WORK` 方向持续运行）。
+- **请求参数：** 可选 Query 参数 `delay_us`（半步周期 µs，未传或 `<= 0` 时使用 `Stepper_RA_TrackingHalfPeriodUs`），例如 `GET /api/start_tracking?delay_us=50000`。
+- **响应：** `200`
+
+```json
+{
+    "status": "tracking",
+    "RA": "tracking",
+    "delay_us": 50000
+}
+```
+
+- **错误：**
+  - `409`：RA 轴当前忙（返回 `{"status": "busy", "RA": "<当前状态>"}`），或 OTA 升级进行中（纯文本 `OTA in progress`）。
 
 ### `/api/stop_moving`
 
@@ -315,12 +335,57 @@
 ### `/api/set_current_motor_position`
 
 - **方法：** `POST`
-- **状态：** **未实现**，固定返回 `500` 与 `API not Implement!!!`
+- **描述：** 在电机处于 `idle` 状态时，初始化/标定 RA 与/或 DEC 轴的当前绝对步数位置（供归零或同步使用）。
+- **请求参数：**（`RA` 和 `DEC` 至少传一个 int32 整数）
+
+```json
+{
+    "RA": 0,
+    "DEC": 0
+}
+```
+
+- **响应（请求修改的轴全部更新成功）：** `200`
+
+```json
+{
+    "status": "OK",
+    "RA": {
+        "position": 0,
+        "updated": true
+    },
+    "DEC": {
+        "position": 0,
+        "updated": true
+    }
+}
+```
+
+- **错误：**
+  - `400`：JSON 非法，或未提供 `RA` / `DEC` 整数字段；
+  - `409`：目标轴正在运动（响应 JSON 中 `status` 为 `"busy"`，对应轴 `updated` 为 `false`），或 OTA 升级进行中。
 
 ### `/api/get_motor_status`
 
 - **方法：** `GET`
-- **状态：** **未实现**，固定返回 `500` 与 `API not Implement!!!`
+- **描述：** 获取 RA 与 DEC 轴当前的步数位置、三态状态与运行标志。
+- **请求参数：** 无
+- **响应：** `200`
+
+```json
+{
+    "RA": {
+        "position": 12000,
+        "status": "tracking",
+        "running": true
+    },
+    "DEC": {
+        "position": -4500,
+        "status": "idle",
+        "running": false
+    }
+}
+```
 
 ## 错误代码
 
@@ -332,13 +397,13 @@
 
 ## 已知问题
 
-1. **错误响应类型不一致**：多数错误分支以 `application/json` 作 Content-Type，但正文是纯文本（如 `OTA in progress`、`Invalid JSON`），前端按 JSON 解析会失败。
+1. **错误响应类型不一致**：个别错误分支正文为纯文本（如 `OTA in progress`、`Invalid JSON`），前端处理非 200 响应时需兼容纯文本。
 2. **`/api/get_ap_config` 明文返回密码**。
 3. **三条接口缺 `/api` 前缀**：`/get_SystemStatus`、`/get_EfuseMac`、`/get_ChipDiagnostics`。
 4. **不支持分片请求体**：超过单个回调分片的 body 会解析失败。
-5. **持续运行速度不可通过 API 调整**，只能改固件常量后重新编译。
-6. **WebSocket 不可用**：`/ws` 已声明但未注册到服务器。
-7. **无绝对位置**：固件不记录电机步数，`/api/get_motor_status` 与 `/api/set_current_motor_position` 因此无法实现。
+5. **WebSocket 不可用**：`/ws` 已声明但未注册到服务器。
+6. **暂未提供原生绝对定位接口**：目前运动控制仅提供相对步数接口（`/api/pluse_to_target`），后续可结合步数计数补充 `/api/move_to`；另外急停使用 `forceStopAndNewPosition()` 直接清空硬件脉冲队列，可能引入少量步数计数误差。
+7. **Flash 空间紧张**：升级至 `espressif32 9.0.0` 后默认 4MB 分区下 Flash 占用约 90.9%，后续新增功能前建议调整分区表。
 
 ## 版本历史
 
@@ -367,3 +432,11 @@
   - `set_ap_config` 增加 ssid / 密码校验
   - SPIFFS 接口改为互斥量串行化，读失败可被上层识别
   - `/api/get_TiltFusion` 修复（此前恒返回 503）
+* **v3.1（2026.12.01）**
+  - 完成 `espressif32 9.0.0`（`framework-arduinoespressif32 4.0.0` / ESP-IDF 6.x / GCC 15.2.0）兼容性验证与编译通过
+  - 实现 4 个原未实现接口：`/api/get_status`、`/api/get_motor_status`、`/api/set_current_motor_position`、`/api/start_tracking`
+  - 区分寻星速度与恒星时跟踪速度：新增 `Stepper_RA_TrackingHalfPeriodUs` 默认占位常量，`/api/pluse_to_target` 支持可选 `tracking_delay_us`，`/api/start_tracking` 支持可选 `?delay_us=`
+  - 修复 RA 反向寻星后自动跟踪方向错误的问题（定位后跟踪强制使用 `DIR_WORK`）
+  - 步进轴状态升级为三态（`idle` / `slewing` / `tracking`），并过滤 `steps=0` 的无效空轴下发
+  - 修复 `/api/set_ap_config` 缺省字段转 `"null"`、`ssid > 32` 漏检、未检查 SPIFFS 写入结果的问题，并改为延迟 500 ms 重启 AP 避免截断 HTTP 200 响应
+  - 全项目 `src/` 代码注释统一替换为英文

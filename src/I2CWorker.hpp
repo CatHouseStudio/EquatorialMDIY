@@ -58,10 +58,10 @@ void task_I2CWorker(void *parameters)
             }
         }
         safeUpdateINA();
-        safeGetAngles(mpuResult);                                    // 每轮读一次姿态
+        safeGetAngles(mpuResult);                                    // Read attitude once per cycle
         if (xQueueHandle_MPU_I2CWorker != NULL)
         {
-            xQueueOverwrite(xQueueHandle_MPU_I2CWorker, &mpuResult); // 队列长度 1，覆盖写入
+            xQueueOverwrite(xQueueHandle_MPU_I2CWorker, &mpuResult); // Queue length 1, overwrite with latest
         }
         drawOLEDStatusBar();
         drawOLEDMainData();
@@ -70,7 +70,7 @@ void task_I2CWorker(void *parameters)
 
 bool GetLatestMPU(MPUResult &out)
 {
-    if (xQueueHandle_MPU_I2CWorker == NULL) return false; // 队列由 I2C 任务创建，可能还没就绪
+    if (xQueueHandle_MPU_I2CWorker == NULL) return false; // Queue is created by I2C task; may not be ready yet
     return xQueuePeek(xQueueHandle_MPU_I2CWorker, &out, pdMS_TO_TICKS(0)) == pdTRUE;
 }
 

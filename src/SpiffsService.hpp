@@ -1,11 +1,11 @@
 #pragma once
 #include "Configuration.h"
 
-// SPIFFS 不是线程安全的，用一把互斥量串行化即可。
-// 不再需要"请求队列 + 服务任务 + 任务通知"三层同步：
-//   - 去掉 String 成员被 xQueueSend 浅拷贝的隐患
-//   - 去掉 portMAX_DELAY 的无限等待
-//   - 每次调用都能拿到真实的成功/失败
+// SPIFFS is not thread-safe; serialize access with a single mutex.
+// No need for a 3-layer "request queue + worker task + task notify" design:
+//   - avoids shallow-copying Arduino String members through xQueueSend
+//   - avoids unbounded portMAX_DELAY waits
+//   - returns the actual success/failure status to every caller
 
 static SemaphoreHandle_t spiffs_mutex = NULL;
 

@@ -7,7 +7,7 @@
 #include "SerialMessage.hpp"
 
 MPU6050 mpu;
-SemaphoreHandle_t semphr_tiltMutex = NULL; // RTOS互斥锁
+SemaphoreHandle_t semphr_tiltMutex = NULL; // RTOS mutex
 
 struct MPUResult
 {
@@ -62,7 +62,7 @@ void getZeroedAngles(MPUResult &mpuResult)
     mpuResult.ztilt = now.ztilt - zeroAngle.ztilt;
 }
 
-// ✅ 线程安全接口
+// Thread-safe wrappers
 void safeGetAngles(MPUResult &mpuResult)
 {
     if (xSemaphoreTake(semphr_tiltMutex, portMAX_DELAY) == pdTRUE)

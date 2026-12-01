@@ -87,11 +87,11 @@ struct OLEDConfig
 {
     char text[OLED_Text_Max_Length];
     uint8_t text_size = 1;
-    uint16_t text_color = SSD1306_WHITE; // ✅ 字体颜色
-    uint16_t bg_color = SSD1306_BLACK;   // ✅ 背景色（目前 GFX 库不支持自动背景，但可手动处理）
-    uint8_t cursor_x = 0;                // ✅ 光标位置 X
-    uint8_t cursor_y = 0;                // ✅ 光标位置 Y
-    bool clear_screen = true;            // ✅ 是否清屏（默认 true）
+    uint16_t text_color = SSD1306_WHITE; // Text color
+    uint16_t bg_color = SSD1306_BLACK;   // Background color (handled manually if needed)
+    uint8_t cursor_x = 0;                // Cursor X position
+    uint8_t cursor_y = 0;                // Cursor Y position
+    bool clear_screen = true;            // Whether to clear screen before drawing (default true)
 };
 
 const uint8_t OLED_Screen_Height = 64;
@@ -110,8 +110,8 @@ void safeUpdateOLEDScreen(const OLEDConfig &cfg);
 
 void InitOLEDScreen()
 {
-    // 互斥量必须先于任何使用点创建：begin() 失败也要能安全退出，
-    // 否则后续 xSemaphoreTake(NULL) 会触发 configASSERT 直接 panic
+    // Create mutex before any usage so a failed begin() still exits safely
+    // without triggering configASSERT panic on xSemaphoreTake(NULL)
     if (semphr_OLEDScreenMutex == NULL)
     {
         semphr_OLEDScreenMutex = xSemaphoreCreateMutex();
@@ -139,7 +139,7 @@ void playBootAnimation()
     if (!OLED_Available) return;
     if (xSemaphoreTake(semphr_OLEDScreenMutex, portMAX_DELAY) == pdTRUE)
     {
-        // 静态显示保持几百 ms
+        // Hold static boot logo for 2 seconds
         display.clearDisplay();
         display.drawBitmap(0, 0, boot_logo_bits, 128, 64, SSD1306_WHITE);
         display.display();
@@ -155,16 +155,16 @@ void drawOLEDMainData()
     if (!OLED_Available) return;
     if (xSemaphoreTake(semphr_OLEDScreenMutex, portMAX_DELAY) == pdTRUE)
     {
-        // 获取 MPU 数据（带 mutex）
+        // Read MPU attitude (mutex-protected)
         MPUResult mpu;
         safeGetAngles(mpu);
 
-        // 获取堆信息（你也可以封一层 safeGetHeap()）
+        // Read heap statistics
         size_t total = ESP.getHeapSize();
         size_t free = ESP.getFreeHeap();
         size_t minFree = esp_get_minimum_free_heap_size();
 
-        // 清除主区域
+        // Clear main content area
         display.fillRect(0, 13, 128, 64 - 13, SSD1306_BLACK);
 
         display.setCursor(0, 16);
@@ -184,15 +184,15 @@ void drawOLEDMainData()
 void drawOLEDStatusBar()
 {
     if (!OLED_Available) return;
-    // 获取状态
+    // Fetch current system/network status
     if (xSemaphoreTake(semphr_OLEDScreenMutex, portMAX_DELAY) == pdTRUE)
     {
         bool wifiConnected = WiFi.isConnected();
         bool apActive = WiFi.softAPgetStationNum() > 0;
-        float batteryPercent = 100; //! For now I use Fake Data here
-        safeGetBatteryLevel(batteryPercent);  // 你自带 mutex 的数据接口
+        float batteryPercent = 100; //! Fallback value before INA update
+        safeGetBatteryLevel(batteryPercent); // Mutex-protected battery level getter
 
-        // 清除状态栏区域（顶部 12 行）
+        // Clear top status bar area (top 12 rows)
         display.fillRect(0, 0, 128, 12, SSD1306_BLACK);
 
         int cursor = 0;
@@ -200,15 +200,15 @@ void drawOLEDStatusBar()
         {
             display.drawBitmap(cursor, 0, wifi_icon_bits, 12, 12, SSD1306_WHITE);
         }
-        cursor += 16; // 图标+间距
+        cursor += 16; // Icon width + spacing
         if (apActive)
         {
             display.drawBitmap(cursor, 0, ap_icon_bits, 12, 12, SSD1306_WHITE);
         }
         cursor += 16;
 
-        // 电量显示（右上角）
-        int batteryX = 128 - 16 - 36; // 图标 + 文本区
+        // Battery indicator (top-right corner)
+        int batteryX = 128 - 16 - 36; // Icon + text area
         display.drawBitmap(batteryX, 0, battery_icon_bits, 12, 12, SSD1306_WHITE);
 
         display.setCursor(batteryX + 14, 2);

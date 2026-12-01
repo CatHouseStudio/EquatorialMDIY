@@ -2,15 +2,15 @@
 
 #include "Configuration.h"
 #include "SerialMessage.hpp"
-// =================== 配置参数 ===================
+// =================== Configuration ===================
 #define MAX_DEGREE 60
 #define MAX_COEFFS ((MAX_DEGREE + 1) * (MAX_DEGREE + 2) / 2)
 
-const double WMM_A = 6378.137;     // 地球长半轴 [km]
-const double WMM_B = 6356.7523142; // 地球短半轴 [km]
-const double WMM_RE = 6371.2;      // WMM 模型使用的参考球半径
+const double WMM_A = 6378.137;     // Earth semi-major axis [km]
+const double WMM_B = 6356.7523142; // Earth semi-minor axis [km]
+const double WMM_RE = 6371.2;      // WMM reference sphere radius [km]
 
-// =================== 数据结构 ===================
+// =================== Data Structures ===================
 typedef struct
 {
     int n, m;
@@ -22,7 +22,7 @@ GaussCoeff *wmm_table = NULL;
 int wmm_table_size = 0;
 double wmm_epoch_year = 0.0;
 
-// =================== COF 载入 ===================
+// =================== Load COF File ===================
 int load_cof(const char *path)
 {
     wmm_table = (GaussCoeff *)pvPortMalloc(MAX_COEFFS * sizeof(GaussCoeff));
@@ -72,7 +72,7 @@ int load_cof(const char *path)
     return 0;
 }
 
-// =================== 获取系数 ===================
+// =================== Get Coefficient ===================
 double get_coeff(int n, int m, double dt, int type)
 {
     for (int i = 0; i < wmm_table_size; i++)
@@ -88,7 +88,7 @@ double get_coeff(int n, int m, double dt, int type)
     return 0.0;
 }
 
-// =================== 勒让德函数 ===================
+// =================== Associated Legendre Functions ===================
 void compute_legendre(double theta, double P[MAX_DEGREE + 1][MAX_DEGREE + 1], double dP[MAX_DEGREE + 1][MAX_DEGREE + 1])
 {
     for (int n = 0; n <= MAX_DEGREE; ++n)
@@ -129,7 +129,7 @@ void compute_legendre(double theta, double P[MAX_DEGREE + 1][MAX_DEGREE + 1], do
     }
 }
 
-// =================== 主计算函数 ===================
+// =================== Main Declination Calculation ===================
 double calc_declination(double lat_deg, double lon_deg, double alt_km, double year)
 {
     double phi = lat_deg * DEG_TO_RAD;
